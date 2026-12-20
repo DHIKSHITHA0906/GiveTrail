@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # GiveTrail frontend
 
 React 18 + Vite single-page app for GiveTrail (Team FrozenX, Winter Hacks 2026). Donor, organisation and admin screens, Cognito login, and a public QR verify page.
@@ -56,3 +57,7 @@ Public: GET /orgs, GET /needs, GET /verify/{id}. Organisation: POST /orgs, GET /
 5. No token refresh: after the ID token expires (about an hour) the user logs in again. No forgot-password screen.
 6. Bearer vs raw token header is unconfirmed (see VITE_AUTH_BEARER).
 7. Needs and pledge response shapes are read defensively and should be confirmed.
+=======
+# GiveTrail
+GiveTrail – Verified Community Donations
+>>>>>>> f784b0b0215590d8eb6623e16550397d6ac20eca
