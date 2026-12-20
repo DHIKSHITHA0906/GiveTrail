@@ -1,0 +1,19 @@
+# PASTE this block into functions.yaml (or Person A's template) under "Resources:".
+# No new table and no new bucket are needed. It reads Pledges (donorId-index), Needs and Orgs.
+# Same Globals (runtime, env vars) as the other functions.
+
+  PassportFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Minify: true, Target: es2022, EntryPoints: [src/passport/index.js] }
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref PledgesTable }
+        - DynamoDBReadPolicy: { TableName: !Ref NeedsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref OrgsTable }
+      Events:
+        Passport: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: /passport, Method: GET } }
+        Certificate: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/passport/certificates/{pledgeId}", Method: GET } }

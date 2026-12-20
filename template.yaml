@@ -1,0 +1,559 @@
+﻿AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: GiveTrail - donation coordination platform
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        ORGS_TABLE: !Ref OrgsTable
+        COLLECTORS_TABLE: !Ref CollectorsTable
+        NEEDS_TABLE: !Ref NeedsTable
+        PLEDGES_TABLE: !Ref PledgesTable
+        PROOFS_TABLE: !Ref ProofsTable
+        DOCS_BUCKET: !Ref DocsBucket
+        PROOFS_BUCKET: !Ref ProofsBucket
+        VERIFY_BASE_URL: https://example.com
+        ALLOWED_ORIGIN: '*'
+        MARK_NEW_ORGS_AS_SAMPLE: 'true'
+        DUPLICATE_CHECK: 'on'
+
+Resources:
+
+  GiveTrailUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: GiveTrailUsers
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+  GiveTrailUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: GiveTrailWebClient
+      UserPoolId: !Ref GiveTrailUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  DonorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: donor
+      UserPoolId: !Ref GiveTrailUserPool
+
+  OrgGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: org
+      UserPoolId: !Ref GiveTrailUserPool
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      UserPoolId: !Ref GiveTrailUserPool
+
+  GiveTrailApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: GiveTrailApi
+      StageName: prod
+      Cors:
+        AllowOrigin: "'*'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowMethods: "'GET,POST,PATCH,OPTIONS'"
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !GetAtt GiveTrailUserPool.Arn
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+              Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+              Access-Control-Allow-Methods: "'GET,POST,PATCH,OPTIONS'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+              Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+              Access-Control-Allow-Methods: "'GET,POST,PATCH,OPTIONS'"
+
+  VerifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        Verify:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /verify/{collectorId}
+            Method: GET
+            Auth:
+              Authorizer: NONE
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/verify/index.js
+        Minify: true
+        Target: es2022
+
+  CollectorsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        CreateCollector:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /collectors
+            Method: POST
+        ListCollectors:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /collectors
+            Method: GET
+        CollectorQr:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /collectors/{collectorId}/qr
+            Method: GET
+        RevokeCollector:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /collectors/{collectorId}/revoke
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/collectors/index.js
+        Minify: true
+        Target: es2022
+
+  OrgsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        RegisterOrg:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /orgs
+            Method: POST
+        ListOrgs:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /orgs
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        MyOrg:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /orgs/mine
+            Method: GET
+        OrgDocsUpload:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /orgs/{orgId}/docs/upload-url
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/orgs/index.js
+        Minify: true
+        Target: es2022
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        ListAdminOrgs:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /admin/orgs
+            Method: GET
+        UpdateOrgTier:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /admin/orgs/{orgId}/tier
+            Method: PATCH
+        AdminOrgDocs:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /admin/orgs/{orgId}/docs
+            Method: GET
+        RunColdCheck:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /admin/run-cold-check
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/admin/index.js
+        Minify: true
+        Target: es2022
+
+  NeedsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        CreateNeed:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /needs
+            Method: POST
+        ListNeeds:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /needs
+            Method: GET
+            Auth:
+              Authorizer: NONE
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/needs/index.js
+        Minify: true
+        Target: es2022
+
+  PledgesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        OrgPledges:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /pledges/org
+            Method: GET
+        CreatePledge:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /needs/{needId}/pledge
+            Method: POST
+        MyPledges:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /pledges/mine
+            Method: GET
+        ConfirmPledge:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /pledges/{pledgeId}/confirm
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/pledges/index.js
+        Minify: true
+        Target: es2022
+
+  ProofsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        ProofUploadUrl:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /pledges/{pledgeId}/proof/upload-url
+            Method: POST
+        SubmitProof:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /pledges/{pledgeId}/proof
+            Method: POST
+        GetProof:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /pledges/{pledgeId}/proof
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/proofs/index.js
+        Minify: true
+        Target: es2022
+
+  PassportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: index.handler
+      Role: arn:aws:iam::232547854089:role/PowerUserRole
+      Events:
+        GetPassport:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /passport
+            Method: GET
+        GetCertificate:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /passport/certificates/{pledgeId}
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - src/passport/index.js
+        Minify: true
+        Target: es2022
+
+  OrgsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: GiveTrail-Orgs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: orgId
+          AttributeType: S
+        - AttributeName: ownerUserId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: orgId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ownerUserId-index
+          KeySchema:
+            - AttributeName: ownerUserId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  CollectorsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: GiveTrail-Collectors
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: collectorId
+          AttributeType: S
+        - AttributeName: orgId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: collectorId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: orgId-index
+          KeySchema:
+            - AttributeName: orgId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  NeedsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: GiveTrail-Needs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: needId
+          AttributeType: S
+        - AttributeName: city
+          AttributeType: S
+      KeySchema:
+        - AttributeName: needId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: city-index
+          KeySchema:
+            - AttributeName: city
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  PledgesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: GiveTrail-Pledges
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pledgeId
+          AttributeType: S
+        - AttributeName: donorId
+          AttributeType: S
+        - AttributeName: needId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pledgeId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: donorId-index
+          KeySchema:
+            - AttributeName: donorId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: needId-index
+          KeySchema:
+            - AttributeName: needId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  ProofsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: GiveTrail-Proofs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: proofId
+          AttributeType: S
+        - AttributeName: imageHash
+          AttributeType: S
+      KeySchema:
+        - AttributeName: proofId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: imageHash-index
+          KeySchema:
+            - AttributeName: imageHash
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  DocsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - '*'
+            AllowedMethods:
+              - GET
+              - PUT
+              - HEAD
+            AllowedOrigins:
+              - '*'
+            ExposedHeaders:
+              - ETag
+            MaxAge: 3000
+
+  ProofsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - '*'
+            AllowedMethods:
+              - GET
+              - PUT
+              - HEAD
+            AllowedOrigins:
+              - '*'
+            ExposedHeaders:
+              - ETag
+            MaxAge: 3000
+
+Outputs:
+  ApiUrl:
+    Description: GiveTrail API base URL
+    Value: !Sub 'https://${GiveTrailApi}.execute-api.${AWS::Region}.amazonaws.com/prod/'
+
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref GiveTrailUserPool
+
+  UserPoolClientId:
+    Description: Cognito App Client ID
+    Value: !Ref GiveTrailUserPoolClient
+
+  OrgsTableName:
+    Value: !Ref OrgsTable
+
+  CollectorsTableName:
+    Value: !Ref CollectorsTable
+
+  NeedsTableName:
+    Value: !Ref NeedsTable
+
+  PledgesTableName:
+    Value: !Ref PledgesTable
+
+  ProofsTableName:
+    Value: !Ref ProofsTable
+
+  DocsBucketName:
+    Value: !Ref DocsBucket
+
+  ProofsBucketName:
+    Value: !Ref ProofsBucket

@@ -1,0 +1,117 @@
+# UNTESTED TEMPLATE FRAGMENT (I could not run "sam build" in my environment). Person A owns the real template.
+# Assumes A's template already defines:
+#   - an AWS::Serverless::Api called GiveTrailApi with a Cognito authorizer called CognitoAuth
+#     (DefaultAuthorizer or per-route Auth), and CORS enabled
+#   - the five tables and two buckets from tables.yaml
+# Add to "Globals:" (or repeat per function):
+#   Function:
+#     Runtime: nodejs20.x
+#     Timeout: 15
+#     MemorySize: 256
+#     Environment:
+#       Variables:
+#         ORGS_TABLE: !Ref OrgsTable
+#         COLLECTORS_TABLE: !Ref CollectorsTable
+#         NEEDS_TABLE: !Ref NeedsTable
+#         PLEDGES_TABLE: !Ref PledgesTable
+#         PROOFS_TABLE: !Ref ProofsTable
+#         DOCS_BUCKET: !Ref DocsBucket
+#         PROOFS_BUCKET: !Ref ProofsBucket
+#         VERIFY_BASE_URL: https://main.xxxxxxxx.amplifyapp.com   # your Amplify URL, no trailing slash
+#         ALLOWED_ORIGIN: "*"
+#         MARK_NEW_ORGS_AS_SAMPLE: "true"
+#         DUPLICATE_CHECK: "on"
+#
+# Needs "npm install" inside backend/ so esbuild is available (it is a devDependency).
+# If sam build puts the handler somewhere else, change Handler to src/<name>/index.handler.
+
+  VerifyFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Minify: true, Target: es2022, EntryPoints: [src/verify/index.js] }
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref CollectorsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref OrgsTable }
+      Events:
+        Verify:
+          Type: Api
+          Properties:
+            RestApiId: !Ref GiveTrailApi
+            Path: /verify/{collectorId}
+            Method: GET
+            Auth: { Authorizer: NONE }   # PUBLIC, no login
+
+  CollectorsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Minify: true, Target: es2022, EntryPoints: [src/collectors/index.js] }
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref CollectorsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref OrgsTable }
+      Events:
+        Create: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: /collectors, Method: POST } }
+        List: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: /collectors, Method: GET } }
+        Qr: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/collectors/{collectorId}/qr", Method: GET } }
+        Revoke: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/collectors/{collectorId}/revoke", Method: POST } }
+
+  OrgsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Minify: true, Target: es2022, EntryPoints: [src/orgs/index.js] }
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref OrgsTable }
+        - S3WritePolicy: { BucketName: !Ref DocsBucket }
+      Events:
+        Register: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: /orgs, Method: POST } }
+        ListPublic:
+          Type: Api
+          Properties: { RestApiId: !Ref GiveTrailApi, Path: /orgs, Method: GET, Auth: { Authorizer: NONE } }
+        Mine: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: /orgs/mine, Method: GET } }
+        DocUpload: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/orgs/{orgId}/docs/upload-url", Method: POST } }
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Minify: true, Target: es2022, EntryPoints: [src/admin/index.js] }
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref OrgsTable }
+        - S3ReadPolicy: { BucketName: !Ref DocsBucket }
+      Events:
+        ListOrgs: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: /admin/orgs, Method: GET } }
+        SetTier: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/admin/orgs/{orgId}/tier", Method: PATCH } }
+        Docs: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/admin/orgs/{orgId}/docs", Method: GET } }
+
+  ProofsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { Minify: true, Target: es2022, EntryPoints: [src/proofs/index.js] }
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ProofsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PledgesTable }
+        - DynamoDBReadPolicy: { TableName: !Ref NeedsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref OrgsTable }
+        - S3CrudPolicy: { BucketName: !Ref ProofsBucket }
+      Events:
+        UploadUrl: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/pledges/{pledgeId}/proof/upload-url", Method: POST } }
+        Record: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/pledges/{pledgeId}/proof", Method: POST } }
+        View: { Type: Api, Properties: { RestApiId: !Ref GiveTrailApi, Path: "/pledges/{pledgeId}/proof", Method: GET } }

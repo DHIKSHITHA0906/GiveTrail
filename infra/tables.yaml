@@ -1,0 +1,93 @@
+# Paste these under "Resources:" in Person A's SAM template.
+# (Person A may already have tables; if so just make sure the GSIs below exist.)
+  OrgsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: orgId, AttributeType: S }
+        - { AttributeName: ownerUserId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: orgId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: ownerUserId-index
+          KeySchema: [{ AttributeName: ownerUserId, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+
+  CollectorsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: collectorId, AttributeType: S }
+        - { AttributeName: orgId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: collectorId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: orgId-index
+          KeySchema: [{ AttributeName: orgId, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+
+  NeedsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: needId, AttributeType: S }
+        - { AttributeName: city, AttributeType: S }
+      KeySchema:
+        - { AttributeName: needId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: city-index
+          KeySchema: [{ AttributeName: city, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+
+  PledgesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pledgeId, AttributeType: S }
+        - { AttributeName: donorId, AttributeType: S }
+        - { AttributeName: needId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pledgeId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: donorId-index
+          KeySchema: [{ AttributeName: donorId, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+        - IndexName: needId-index
+          KeySchema: [{ AttributeName: needId, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+
+  ProofsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: proofId, AttributeType: S }
+        - { AttributeName: imageHash, AttributeType: S }
+      KeySchema:
+        - { AttributeName: proofId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: imageHash-index
+          KeySchema: [{ AttributeName: imageHash, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+
+  # Private buckets. Browsers upload with presigned URLs, so they need CORS for PUT/GET.
+  # Replace "*" with your Amplify URL before the final submission.
+  DocsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      CorsConfiguration:
+        CorsRules:
+          - { AllowedMethods: [PUT, GET], AllowedOrigins: ["*"], AllowedHeaders: ["*"], MaxAge: 3000 }
+
+  ProofsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      CorsConfiguration:
+        CorsRules:
+          - { AllowedMethods: [PUT, GET], AllowedOrigins: ["*"], AllowedHeaders: ["*"], MaxAge: 3000 }
